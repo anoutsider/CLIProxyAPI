@@ -212,7 +212,7 @@ func TestUsageReadKeyEqualToAFullKeyIsRefused(t *testing.T) {
 			h := &Handler{cfg: &config.Config{}, failedAttempts: make(map[string]*attemptInfo)}
 			h.cfg.RemoteManagement.UsageReadKey = hash("same-key")
 			setup(h)
-			scope, status, _ := h.authenticateManagementKey("127.0.0.1", true, "same-key")
+			scope, status, _ := h.authenticateManagementKey(h.managementAuthSnapshot(), "127.0.0.1", true, "same-key")
 			if scope != managementKeyNone || status != http.StatusForbidden {
 				t.Fatalf("scope=%v status=%d, want refusal while the keys collide", scope, status)
 			}
