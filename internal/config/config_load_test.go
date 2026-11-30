@@ -307,3 +307,46 @@ func TestUsageReadKeyIsHashedLikeSecretKey(t *testing.T) {
 		t.Fatalf("PrepareConfigFileForUpload left a plaintext key in the file:\n%s", saved)
 	}
 }
+
+func TestPrepareConfigFileForUploadRefusesPlaintextUsageReadKeyKeptElsewhere(t *testing.T) {
+	hashedSecret := "  secret-key: '" + uploadTestBcrypt(t) + "'\n"
+	for name, content := range map[string]string{
+		"scalar anchor": "password: &password " + uploadTestPlaintextSecret + "\nmanagement:\n" + hashedSecret + "  usage-read-key: *password\n",
+		"comment copy":  "# old usage-read-key: " + uploadTestPlaintextSecret + "\nmanagement:\n" + hashedSecret + "  usage-read-key: " + uploadTestPlaintextSecret + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeUploadTestConfig(t, content)
+			errPrepare := PrepareConfigFileForUpload(path)
+			if errPrepare == nil {
+				t.Fatalf("PrepareConfigFileForUpload() reported success, but the file still holds the plaintext usage-read-key:\n%s", readUploadTestConfig(t, path))
+			}
+			if !strings.Contains(errPrepare.Error(), "plaintext") {
+				t.Fatalf("PrepareConfigFileForUpload() error = %v, want the plaintext refusal", errPrepare)
+			}
+			if saved := readUploadTestConfig(t, path); saved != content {
+				t.Fatalf("refused config rewritten to %q, want it untouched", saved)
+			}
+		})
+	}
+}
+
+func TestLegacyUsageReadKeyIsHashedInPlace(t *testing.T) {
+	content := "remote-management:\n  secret-key: '" + uploadTestBcrypt(t) + "'\n  usage-read-key: " + uploadTestPlaintextSecret + "\n"
+	path := writeUploadTestConfig(t, content)
+	if errPrepare := PrepareConfigFileForUpload(path); errPrepare != nil {
+		t.Fatalf("PrepareConfigFileForUpload() error = %v", errPrepare)
+	}
+	var saved struct {
+		RemoteManagement map[string]string `yaml:"remote-management"`
+		Management       map[string]string `yaml:"management"`
+	}
+	if errParse := yaml.Unmarshal([]byte(readUploadTestConfig(t, path)), &saved); errParse != nil {
+		t.Fatalf("parse saved config: %v", errParse)
+	}
+	if _, moved := saved.Management["usage-read-key"]; moved {
+		t.Fatalf("usage-read-key moved to management, want it kept under remote-management")
+	}
+	if errCompare := bcrypt.CompareHashAndPassword([]byte(saved.RemoteManagement["usage-read-key"]), []byte(uploadTestPlaintextSecret)); errCompare != nil {
+		t.Fatalf("remote-management.usage-read-key %q is not the bcrypt hash of the plaintext", saved.RemoteManagement["usage-read-key"])
+	}
+}
