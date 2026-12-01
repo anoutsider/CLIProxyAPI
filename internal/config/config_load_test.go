@@ -350,3 +350,52 @@ func TestLegacyUsageReadKeyIsHashedInPlace(t *testing.T) {
 		t.Fatalf("remote-management.usage-read-key %q is not the bcrypt hash of the plaintext", saved.RemoteManagement["usage-read-key"])
 	}
 }
+
+func TestLoadConfigHashesEachKeyWhoseOwnPlaintextIsNotRetained(t *testing.T) {
+	const fullKey = "full-plain-secret-AAAA"
+	const readKey = "usage-plain-secret-BBBB"
+	cases := []struct {
+		name     string
+		content  string
+		hashed   string
+		retained string
+	}{
+		{
+			name:     "read key copied into a comment",
+			content:  "# read key " + readKey + "\nmanagement:\n  secret-key: " + fullKey + "\n  usage-read-key: " + readKey + "\n",
+			hashed:   "secret-key",
+			retained: "usage-read-key",
+		},
+		{
+			name:     "full key copied into a comment",
+			content:  "# full key " + fullKey + "\nmanagement:\n  secret-key: " + fullKey + "\n  usage-read-key: " + readKey + "\n",
+			hashed:   "usage-read-key",
+			retained: "secret-key",
+		},
+	}
+	plaintext := map[string]string{"secret-key": fullKey, "usage-read-key": readKey}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeUploadTestConfig(t, tc.content)
+			if _, errLoad := LoadConfig(path); errLoad != nil {
+				t.Fatalf("LoadConfig() error = %v", errLoad)
+			}
+			text := readUploadTestConfig(t, path)
+			var saved struct {
+				Management map[string]string `yaml:"management"`
+			}
+			if errParse := yaml.Unmarshal([]byte(text), &saved); errParse != nil {
+				t.Fatalf("parse saved config: %v", errParse)
+			}
+			if errCompare := bcrypt.CompareHashAndPassword([]byte(saved.Management[tc.hashed]), []byte(plaintext[tc.hashed])); errCompare != nil {
+				t.Fatalf("management.%s is not the bcrypt hash of its plaintext:\n%s", tc.hashed, text)
+			}
+			if strings.Contains(text, plaintext[tc.hashed]) {
+				t.Fatalf("plaintext %s left on disk:\n%s", tc.hashed, text)
+			}
+			if saved.Management[tc.retained] != plaintext[tc.retained] {
+				t.Fatalf("management.%s = %q, want its plaintext kept beside the retained copy", tc.retained, saved.Management[tc.retained])
+			}
+		})
+	}
+}

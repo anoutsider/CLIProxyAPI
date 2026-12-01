@@ -174,7 +174,23 @@ func prepareStartupConfig(data []byte, parsed *startupConfig, forUpload bool) ([
 		}
 		// Do not erase the evidence identifying a retained plaintext value.
 		// Otherwise a subsequent upload could mistake it for an unrelated value.
-		prepared, errPrepare = renderStartupConfig(data, parsed.docs, parsed.cfg.ServerID, nil, false)
+		// A key whose own plaintext is not retained is still hashed.
+		safe := make(map[string]string)
+		for i := 0; i < len(managementSecretPaths); i += 2 {
+			name := managementSecretPaths[i][1]
+			if hashed[name] == "" {
+				continue
+			}
+			only := map[string]string{name: hashed[name]}
+			candidate, errCandidate := renderStartupConfig(data, parsed.docs, parsed.cfg.ServerID, only, false)
+			if errCandidate != nil {
+				return nil, errCandidate
+			}
+			if verifyConfigUploadAt(parsed.docs, candidate, managementSecretPaths[i:i+2]) == nil {
+				safe[name] = hashed[name]
+			}
+		}
+		prepared, errPrepare = renderStartupConfig(data, parsed.docs, parsed.cfg.ServerID, safe, false)
 		if errPrepare != nil {
 			return nil, errPrepare
 		}

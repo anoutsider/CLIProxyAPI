@@ -46,7 +46,12 @@ func ValidateConfigSave(original, replacement []byte) error {
 // Upload validation covers both spellings in every document, including
 // shadowed merge values and copies that survive as archived comments.
 func verifyConfigUpload(original []*yaml.Node, prepared []byte) error {
-	secrets, malformed, _ := inspectConfigSecrets(original)
+	return verifyConfigUploadAt(original, prepared, managementSecretPaths)
+}
+
+// verifyConfigUploadAt checks only the management keys stored at paths.
+func verifyConfigUploadAt(original []*yaml.Node, prepared []byte, paths [][]string) error {
+	secrets, malformed, _ := inspectConfigSecretsAt(original, paths)
 	if malformed {
 		return errors.New("remote management key in config stream must be a scalar")
 	}
@@ -57,7 +62,7 @@ func verifyConfigUpload(original []*yaml.Node, prepared []byte) error {
 	if err != nil {
 		return err
 	}
-	remaining, badType, exempt := inspectConfigSecrets(docs)
+	remaining, badType, exempt := inspectConfigSecretsAt(docs, paths)
 	if len(remaining) != 0 || badType {
 		return errors.New("plaintext remote management key is still set in the config stream")
 	}
@@ -280,11 +285,15 @@ func stripConfigWhitespace(value string) string {
 // Only structural management keys and verified-format hashes in those settings
 // are exempt from substring matching. Do not exempt equal text elsewhere.
 func inspectConfigSecrets(docs []*yaml.Node) (map[string]bool, bool, map[*yaml.Node]bool) {
+	return inspectConfigSecretsAt(docs, managementSecretPaths)
+}
+
+func inspectConfigSecretsAt(docs []*yaml.Node, paths [][]string) (map[string]bool, bool, map[*yaml.Node]bool) {
 	candidates := make(map[string]bool)
 	exempt := make(map[*yaml.Node]bool)
 	malformed := false
 	for _, doc := range docs {
-		for _, path := range managementSecretPaths {
+		for _, path := range paths {
 			visitConfigEntries(doc.Content[0], path[0], func(section, mapping *yaml.Node) bool {
 				if isConfigStringLiteral(section, path[0]) {
 					exempt[section] = true
