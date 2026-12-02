@@ -205,7 +205,7 @@ func (h *Handler) isStaleConfigFileSnapshotLocked(cfg *config.Config) bool {
 	if cfg == nil || cfg.SourceHash == "" || h.configFilePath == "" {
 		return false
 	}
-	data, errRead := os.ReadFile(h.configFilePath)
+	data, errRead := config.ReadConfigFile(h.configFilePath)
 	if errRead != nil {
 		return false
 	}
@@ -372,7 +372,8 @@ func (h *Handler) Middleware() gin.HandlerFunc {
 			provided = c.GetHeader("X-Management-Key")
 		}
 
-		scope, statusCode, errMsg := h.authenticateManagementKey(clientIP, localClient, provided)
+		snapshot := h.managementAuthSnapshot()
+		scope, statusCode, errMsg := h.authenticateManagementKey(snapshot, clientIP, localClient, provided)
 		switch scope {
 		case managementKeyFull:
 		case managementKeyUsageRead:
@@ -385,7 +386,36 @@ func (h *Handler) Middleware() gin.HandlerFunc {
 			c.AbortWithStatusJSON(statusCode, gin.H{"error": errMsg})
 			return
 		}
+		if c.Request.Method != http.MethodOptions {
+			setHeader := func(id string) { c.Header(ServerIDHeader, id) }
+			setHeader(snapshot.serverID)
+			c.Set(managementIdentityKey, managementIdentity{id: snapshot.serverID, setHeader: setHeader})
+		}
 		c.Next()
+	}
+}
+
+type managementAuthConfig struct {
+	allowRemote   bool
+	secretHash    string
+	usageReadHash string
+	serverID      string
+}
+
+func (h *Handler) managementAuthSnapshot() managementAuthConfig {
+	if h == nil {
+		return managementAuthConfig{}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.cfg == nil {
+		return managementAuthConfig{}
+	}
+	return managementAuthConfig{
+		allowRemote:   h.cfg.RemoteManagement.AllowRemote,
+		secretHash:    h.cfg.RemoteManagement.SecretKey,
+		usageReadHash: h.cfg.RemoteManagement.UsageReadKey,
+		serverID:      h.cfg.ServerID,
 	}
 }
 
@@ -393,39 +423,25 @@ func (h *Handler) Middleware() gin.HandlerFunc {
 // It mirrors the behaviour of Middleware() so non-HTTP callers can reuse the same logic.
 // Only the full management key is accepted; the usage read key gets 403.
 func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, provided string) (bool, int, string) {
-	scope, statusCode, errMsg := h.authenticateManagementKey(clientIP, localClient, provided)
+	scope, statusCode, errMsg := h.authenticateManagementKey(h.managementAuthSnapshot(), clientIP, localClient, provided)
 	if scope == managementKeyUsageRead {
 		return false, http.StatusForbidden, usageReadKeyForbidden
 	}
 	return scope == managementKeyFull, statusCode, errMsg
 }
 
-// authenticateManagementKey returns the access that provided grants the client. A failed
-// key counts toward the client's ban.
-func (h *Handler) authenticateManagementKey(clientIP string, localClient bool, provided string) (managementKeyScope, int, string) {
+// authenticateManagementKey returns the access that provided grants the client under cfg.
+// A failed key counts toward the client's ban.
+func (h *Handler) authenticateManagementKey(cfg managementAuthConfig, clientIP string, localClient bool, provided string) (managementKeyScope, int, string) {
 	const maxFailures = 5
 	const banDuration = 30 * time.Minute
 
 	if h == nil {
 		return managementKeyNone, http.StatusForbidden, "remote management disabled"
 	}
-
-	h.mu.Lock()
-	cfg := h.cfg
-	var (
-		allowRemote   bool
-		secretHash    string
-		usageReadHash string
-	)
-	if cfg != nil {
-		allowRemote = cfg.RemoteManagement.AllowRemote
-		secretHash = cfg.RemoteManagement.SecretKey
-		usageReadHash = cfg.RemoteManagement.UsageReadKey
-	}
-	h.mu.Unlock()
-	if h.allowRemoteOverride {
-		allowRemote = true
-	}
+	allowRemote := cfg.allowRemote || h.allowRemoteOverride
+	secretHash := cfg.secretHash
+	usageReadHash := cfg.usageReadHash
 	envSecret := h.envSecret
 
 	now := time.Now()
