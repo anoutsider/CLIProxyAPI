@@ -8,7 +8,7 @@ import (
 
 // Beta lists Claude Code 2.1.319 sent through T3 on 2026-11-07, captured with
 // request-log. A confirmed native client's own betas reach upstream in the same
-// set and order, including effort on Haiku and on helper requests.
+// order, including effort on Haiku and on helper requests.
 func TestApplyClaudeHeaders_ConfirmedClientBetasForwardedUnchanged(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
@@ -62,9 +62,7 @@ func TestApplyClaudeHeaders_ConfirmedClientBetasForwardedUnchanged(t *testing.T)
 				[]byte(tt.body), nil, incoming, true, tt.helper); err != nil {
 				t.Fatalf("applyClaudeHeadersWithNativeProfile() error = %v", err)
 			}
-			if got := req.Header.Get("Anthropic-Beta"); got != tt.betas {
-				t.Fatalf("Anthropic-Beta = %q, want the caller's list %q unchanged", got, tt.betas)
-			}
+			assertCallerBetasKept(t, req.Header.Get("Anthropic-Beta"), tt.betas)
 		})
 	}
 }
@@ -120,9 +118,37 @@ func TestApplyClaudeHeaders_ConfirmedClientBetasSurviveProxyGating(t *testing.T)
 				[]byte(tt.body), nil, incoming, true, false); err != nil {
 				t.Fatalf("applyClaudeHeadersWithNativeProfile() error = %v", err)
 			}
-			if got := req.Header.Get("Anthropic-Beta"); got != tt.betas {
-				t.Fatalf("Anthropic-Beta = %q, want the caller's list %q unchanged", got, tt.betas)
-			}
+			assertCallerBetasKept(t, req.Header.Get("Anthropic-Beta"), tt.betas)
 		})
+	}
+}
+
+// assertCallerBetasKept fails unless every caller beta is in got, in the caller's
+// order. The only other betas allowed are the proxy's own credential betas and the
+// first-party betas Claude Code drops when ANTHROPIC_BASE_URL is not
+// api.anthropic.com, which the proxy restores.
+func assertCallerBetasKept(t *testing.T, got, caller string) {
+	t.Helper()
+	added := func(beta string) bool {
+		return claudePassthroughFirstPartyBetas[beta] || beta == claudeOAuthBeta || beta == claudeExtendedCacheTTLBeta
+	}
+	gotParts := strings.Split(got, ",")
+	next := 0
+	for _, beta := range strings.Split(caller, ",") {
+		for next < len(gotParts) && gotParts[next] != beta {
+			if !added(gotParts[next]) {
+				t.Fatalf("Anthropic-Beta = %q, want the caller's list %q in order with only proxy or restored first-party betas added; %q is neither", got, caller, gotParts[next])
+			}
+			next++
+		}
+		if next == len(gotParts) {
+			t.Fatalf("Anthropic-Beta = %q, want the caller's beta %q kept in the caller's order %q", got, beta, caller)
+		}
+		next++
+	}
+	for _, beta := range gotParts[next:] {
+		if !added(beta) {
+			t.Fatalf("Anthropic-Beta = %q, want only proxy or restored first-party betas after the caller's list; %q is not one", got, beta)
+		}
 	}
 }
