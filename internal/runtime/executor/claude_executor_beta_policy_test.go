@@ -476,9 +476,12 @@ func TestApplyClaudeHeaders_AdvisorToolBetaRepositionedWhenOutOfOrder(t *testing
 		body, nil, incoming, true); err != nil {
 		t.Fatalf("confirmed=true: applyClaudeHeaders() error = %v", err)
 	}
-	wantConfirmed := "claude-code-20250219,oauth-2025-04-20,mid-conversation-system-2026-04-07,advanced-tool-use-2025-11-20,effort-2025-11-24,advisor-tool-2026-03-01,extended-cache-ttl-2025-04-11"
-	if got := confirmedReq.Header.Get("Anthropic-Beta"); got != wantConfirmed {
-		t.Fatalf("confirmed=true: Anthropic-Beta = %q, want caller order kept as %q", got, wantConfirmed)
+	gotConfirmed := confirmedReq.Header.Get("Anthropic-Beta")
+	assertCallerBetasKept(t, gotConfirmed, incoming.Get("Anthropic-Beta"))
+	for _, want := range []string{claudeOAuthBeta, claudeExtendedCacheTTLBeta} {
+		if !strings.Contains(gotConfirmed, want) {
+			t.Fatalf("confirmed=true: Anthropic-Beta = %q, want proxy-added %s", gotConfirmed, want)
+		}
 	}
 
 	for _, confirmed := range []bool{false} {

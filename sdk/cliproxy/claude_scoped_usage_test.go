@@ -200,3 +200,27 @@ func TestNormalizedRoutingReadsDrainWindow(t *testing.T) {
 		t.Fatalf("0s drain window = %v, want disabled (negative)", state.soonestResetDrainWindow)
 	}
 }
+
+// A hot reload that changes only the soonest-reset threshold or drain window must
+// rebuild the selector, so the routing state must not compare equal.
+func TestRoutingStateDetectsSoonestResetChange(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Routing.Strategy = "soonest-reset"
+	cfg.Routing.SoonestResetThreshold = 0.9
+	cfg.Routing.SoonestResetDrainWindow = "24h"
+	applied := normalizedRoutingRuntimeState(cfg)
+
+	cfg.Routing.SoonestResetThreshold = 0.8
+	if applied.equal(normalizedRoutingRuntimeState(cfg)) {
+		t.Fatal("routing state equal after a threshold change, want a selector rebuild")
+	}
+	cfg.Routing.SoonestResetThreshold = 0.9
+	cfg.Routing.SoonestResetDrainWindow = "6h"
+	if applied.equal(normalizedRoutingRuntimeState(cfg)) {
+		t.Fatal("routing state equal after a drain window change, want a selector rebuild")
+	}
+	cfg.Routing.SoonestResetDrainWindow = "24h"
+	if !applied.equal(normalizedRoutingRuntimeState(cfg)) {
+		t.Fatal("routing state not equal for an unchanged config, want no rebuild")
+	}
+}
