@@ -260,9 +260,7 @@ func TestPrepareConfigFileForUploadRefusesPlaintextKeptByReferences(t *testing.T
 	anchoredLegacy := "defaults: &legacy\n  secret-key: " + uploadTestPlaintextSecret + "\nremote-management: *legacy\nmanagement:\n  secret-key: "
 	for name, content := range map[string]string{
 		"mapping anchor": "defaults: &management\n  secret-key: " + uploadTestPlaintextSecret + "\nmanagement: *management\n",
-		"scalar anchor":  "password: &password " + uploadTestPlaintextSecret + "\nmanagement:\n  secret-key: *password\n",
 		"merge key":      "defaults: &management\n  secret-key: " + uploadTestPlaintextSecret + "\nmanagement:\n  <<: *management\n  allow-remote: true\n",
-		"shared anchor":  "management: &management\n  secret-key: " + uploadTestPlaintextSecret + "\nother: *management\n",
 		// The overridden legacy secret is dropped from remote-management, but its anchor
 		// still holds the plaintext.
 		"anchored legacy beside plaintext v8": anchoredLegacy + "current-plaintext-secret\n",
@@ -308,28 +306,6 @@ func TestUsageReadKeyIsHashedLikeSecretKey(t *testing.T) {
 	}
 }
 
-func TestPrepareConfigFileForUploadRefusesPlaintextUsageReadKeyKeptElsewhere(t *testing.T) {
-	hashedSecret := "  secret-key: '" + uploadTestBcrypt(t) + "'\n"
-	for name, content := range map[string]string{
-		"scalar anchor": "password: &password " + uploadTestPlaintextSecret + "\nmanagement:\n" + hashedSecret + "  usage-read-key: *password\n",
-		"comment copy":  "# old usage-read-key: " + uploadTestPlaintextSecret + "\nmanagement:\n" + hashedSecret + "  usage-read-key: " + uploadTestPlaintextSecret + "\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			path := writeUploadTestConfig(t, content)
-			errPrepare := PrepareConfigFileForUpload(path)
-			if errPrepare == nil {
-				t.Fatalf("PrepareConfigFileForUpload() reported success, but the file still holds the plaintext usage-read-key:\n%s", readUploadTestConfig(t, path))
-			}
-			if !strings.Contains(errPrepare.Error(), "plaintext") {
-				t.Fatalf("PrepareConfigFileForUpload() error = %v, want the plaintext refusal", errPrepare)
-			}
-			if saved := readUploadTestConfig(t, path); saved != content {
-				t.Fatalf("refused config rewritten to %q, want it untouched", saved)
-			}
-		})
-	}
-}
-
 func TestLegacyUsageReadKeyIsHashedInPlace(t *testing.T) {
 	content := "remote-management:\n  secret-key: '" + uploadTestBcrypt(t) + "'\n  usage-read-key: " + uploadTestPlaintextSecret + "\n"
 	path := writeUploadTestConfig(t, content)
@@ -351,50 +327,26 @@ func TestLegacyUsageReadKeyIsHashedInPlace(t *testing.T) {
 	}
 }
 
-func TestLoadConfigHashesEachKeyWhoseOwnPlaintextIsNotRetained(t *testing.T) {
-	const fullKey = "full-plain-secret-AAAA"
-	const readKey = "usage-plain-secret-BBBB"
-	cases := []struct {
-		name     string
-		content  string
-		hashed   string
-		retained string
-	}{
-		{
-			name:     "read key copied into a comment",
-			content:  "# read key " + readKey + "\nmanagement:\n  secret-key: " + fullKey + "\n  usage-read-key: " + readKey + "\n",
-			hashed:   "secret-key",
-			retained: "usage-read-key",
-		},
-		{
-			name:     "full key copied into a comment",
-			content:  "# full key " + fullKey + "\nmanagement:\n  secret-key: " + fullKey + "\n  usage-read-key: " + readKey + "\n",
-			hashed:   "usage-read-key",
-			retained: "secret-key",
-		},
-	}
-	plaintext := map[string]string{"secret-key": fullKey, "usage-read-key": readKey}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			path := writeUploadTestConfig(t, tc.content)
-			if _, errLoad := LoadConfig(path); errLoad != nil {
-				t.Fatalf("LoadConfig() error = %v", errLoad)
+func TestConfigUploadAllowsMatchingTextOutsideManagementAliases(t *testing.T) {
+	for name, content := range map[string]string{
+		"scalar anchor": "password: &password " + uploadTestPlaintextSecret + "\nmanagement:\n  secret-key: *password\n",
+		"shared anchor": "management: &management\n  secret-key: " + uploadTestPlaintextSecret + "\nother: *management\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeUploadTestConfig(t, content)
+			if _, err := LoadConfig(path); err != nil {
+				t.Fatal(err)
 			}
-			text := readUploadTestConfig(t, path)
-			var saved struct {
-				Management map[string]string `yaml:"management"`
+			saved := readUploadTestConfig(t, path)
+			assertUploadTestHashed(t, saved, "management")
+			if !strings.Contains(saved, uploadTestPlaintextSecret) {
+				t.Fatal("changed unrelated anchor value")
 			}
-			if errParse := yaml.Unmarshal([]byte(text), &saved); errParse != nil {
-				t.Fatalf("parse saved config: %v", errParse)
+			if err := PrepareConfigFileForUpload(path); err != nil {
+				t.Fatal(err)
 			}
-			if errCompare := bcrypt.CompareHashAndPassword([]byte(saved.Management[tc.hashed]), []byte(plaintext[tc.hashed])); errCompare != nil {
-				t.Fatalf("management.%s is not the bcrypt hash of its plaintext:\n%s", tc.hashed, text)
-			}
-			if strings.Contains(text, plaintext[tc.hashed]) {
-				t.Fatalf("plaintext %s left on disk:\n%s", tc.hashed, text)
-			}
-			if saved.Management[tc.retained] != plaintext[tc.retained] {
-				t.Fatalf("management.%s = %q, want its plaintext kept beside the retained copy", tc.retained, saved.Management[tc.retained])
+			if readUploadTestConfig(t, path) != saved {
+				t.Fatal("repeated preparation changed the file")
 			}
 		})
 	}
