@@ -105,7 +105,7 @@ func TestUsageReadKeyRestrictsManagementRequests(t *testing.T) {
 		})
 	}
 
-	// The full key sees the API key in "account"; the usage read key gets only display fields.
+	// Neither key receives an API key value; the usage read key gets only display fields.
 	listAuthFiles := func(key string) (map[string]any, string) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/v0/management/auth-files", nil)
@@ -129,8 +129,8 @@ func TestUsageReadKeyRestrictsManagementRequests(t *testing.T) {
 		t.Fatalf("auth-files did not list gemini-1: %s", rec.Body.String())
 		return nil, ""
 	}
-	if full, _ := listAuthFiles(fullKey); full["account"] != "gemini-secret" {
-		t.Fatalf("full key account = %v, want the API key", full["account"])
+	if _, fullBody := listAuthFiles(fullKey); strings.Contains(fullBody, "gemini-secret") {
+		t.Fatal("full key received an API key value from auth-files")
 	}
 	usage, usageBody := listAuthFiles(usageKey)
 	if usage["auth_index"] != auths["apikey"].Index || usage["provider"] != "gemini" {
