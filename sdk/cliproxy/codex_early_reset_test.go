@@ -101,6 +101,26 @@ func TestCodexEarlyResetReturnsAnAccountToRotation(t *testing.T) {
 	}
 }
 
+func TestCodexEarlyResetReadsASignInWithChatGPTAccountWithItsOAuthToken(t *testing.T) {
+	auth := codexOAuth("siwc")
+	auth.Metadata["use_siwc"] = true
+	auth.Metadata["siwc"] = map[string]any{"access_token": "nested-token"}
+	manager := pausedCodexManager(t, func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer fixture-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(codexUsageFree))
+	}, auth)
+	p := newCodexEarlyResetPoller(&Service{coreManager: manager})
+	now := time.Now()
+	p.tick(context.Background(), now)
+	p.tick(context.Background(), now.Add(10*time.Minute))
+	if codexPaused(t, manager, "siwc") {
+		t.Fatal("cooldown was kept although the account has usage again")
+	}
+}
+
 func TestCodexEarlyResetKeepsTheCooldownWithoutProofOfUsage(t *testing.T) {
 	for name, reply := range map[string]struct {
 		status int

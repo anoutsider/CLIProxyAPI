@@ -161,7 +161,9 @@ func (p *codexEarlyResetPoller) record(authID string, result codexUsageResult, e
 func fetchCodexUsage(ctx context.Context, manager *coreauth.Manager, auth *coreauth.Auth) (codexUsageResult, error) {
 	reqCtx, cancel := context.WithTimeout(ctx, codexEarlyResetTimeout)
 	defer cancel()
-	headers := http.Header{"Accept": {"application/json"}, "User-Agent": {"codex-cli"}}
+	// The endpoint needs the OAuth token. For a use_siwc account, only a known Codex
+	// client User-Agent makes the executor send it instead of the nested token.
+	headers := http.Header{"Accept": {"application/json"}, "User-Agent": {"codex_cli_rs"}}
 	if accountID, ok := auth.Metadata["account_id"].(string); ok && strings.TrimSpace(accountID) != "" {
 		headers.Set("Chatgpt-Account-Id", strings.TrimSpace(accountID))
 	}
