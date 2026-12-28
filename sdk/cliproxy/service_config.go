@@ -93,15 +93,12 @@ func normalizedRoutingRuntimeState(cfg *config.Config) routingRuntimeState {
 		return state
 	}
 
-	switch strings.ToLower(strings.TrimSpace(cfg.Routing.Strategy)) {
-	case "weighted-round-robin", "weightedroundrobin", "wrr":
-		state.strategy = "weighted-round-robin"
-	case "fill-first", "fillfirst", "ff":
-		state.strategy = "fill-first"
-	case "soonest-reset", "soonestreset":
-		state.strategy = "soonest-reset"
-		state.soonestResetThreshold = cfg.Routing.SoonestResetThreshold
-		state.soonestResetDrainWindow = coreauth.ParseSoonestResetDrainWindow(cfg.Routing.SoonestResetDrainWindow)
+	if strategy, ok := config.NormalizeRoutingStrategy(cfg.Routing.Strategy); ok {
+		state.strategy = strategy
+		if strategy == "soonest-reset" {
+			state.soonestResetThreshold = cfg.Routing.SoonestResetThreshold
+			state.soonestResetDrainWindow = coreauth.ParseSoonestResetDrainWindow(cfg.Routing.SoonestResetDrainWindow)
+		}
 	}
 	state.sessionAffinity = cfg.Routing.SessionAffinity
 	if ttl := strings.TrimSpace(cfg.Routing.SessionAffinityTTL); ttl != "" {
